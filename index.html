@@ -1,0 +1,336 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>點蝕腐蝕模擬 Pitting Corrosion Simulator</title>
+<style>
+:root{--bg:#101820;--panel:#1a2733;--panel2:#223443;--ink:#eaf2f8;--mut:#9fb4c4;--acc:#f2994a;--acc2:#56ccf2;--bad:#eb5757;--good:#6fcf97;--line:#33495c}
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,"Noto Sans TC",sans-serif;background:var(--bg);color:var(--ink);line-height:1.55}
+header{padding:20px 16px 8px;max-width:1080px;margin:auto}h1{margin:0;font-size:1.65rem}h1 span{color:var(--acc);font-size:1rem;display:block;letter-spacing:.04em}
+.sub{color:var(--mut);margin:.4rem 0}.wrap{max-width:1080px;margin:auto;padding:10px 16px 28px;display:grid;gap:14px}
+@media(min-width:860px){.cols{grid-template-columns:330px 1fr}.two{grid-template-columns:1fr 1fr}}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px}.card h2{font-size:1.02rem;margin:.1rem 0 .7rem;color:var(--acc2)}
+label{display:block;font-size:.88rem;color:var(--mut);margin:.65rem 0 .15rem}label b{color:var(--ink);float:right;font-variant-numeric:tabular-nums}
+input[type=range]{width:100%;accent-color:var(--acc)}select{width:100%;padding:8px;border-radius:8px;background:var(--panel2);color:var(--ink);border:1px solid var(--line)}
+button{background:var(--acc);color:#1b1206;border:0;border-radius:9px;padding:9px 14px;font-weight:700;cursor:pointer;margin:4px 4px 0 0}
+button.ghost{background:var(--panel2);color:var(--ink);border:1px solid var(--line)}button:active{transform:translateY(1px)}
+canvas{width:100%;height:auto;display:block;background:#0b1118;border-radius:10px;border:1px solid var(--line)}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(128px,1fr));gap:8px}.stat{background:var(--panel2);border-radius:10px;padding:9px}.stat small{color:var(--mut);display:block}.stat b{font-size:1.08rem;font-variant-numeric:tabular-nums}
+.warn{border-left:4px solid var(--acc);background:#2a2118;padding:10px 12px;border-radius:8px;font-size:.9rem}.note{color:var(--mut);font-size:.88rem}
+footer{max-width:1080px;margin:auto;padding:0 16px 30px;color:var(--mut);font-size:.85rem}.pill{display:inline-block;padding:1px 9px;border-radius:99px;background:var(--panel2);font-size:.8rem}
+</style>
+</head>
+<body>
+<header>
+<h1>點蝕腐蝕模擬<span>PITTING CORROSION SIMULATOR</span></h1>
+<p class="sub">不鏽鋼在氯離子環境中的鈍化膜破裂：隨機成核、自催化生長、Evans 極化圖與鈍化–破裂電位。</p>
+<p class="warn">⚠️ 教學模型標示：本頁為簡化教育模擬（經驗式 Epit、隨機成核率、自催化生長律），<strong>不是</strong>材料選用、壽命預測或工程設計依據。實際點蝕電位受表面狀態、縫隙、溫度、pH 與合金批次強烈影響。</p>
+</header>
+<main class="wrap">
+<div class="wrap cols" style="padding:0">
+<section class="card">
+<h2>環境與合金參數</h2>
+<label>合金牌號預設</label>
+<select id="alloy">
+<option value="304">304（18Cr-8Ni）</option>
+<option value="316" selected>316L（17Cr-2.1Mo）</option>
+<option value="2205">2205 雙相（22Cr-3Mo-0.17N）</option>
+<option value="904">904L（20Cr-4.3Mo）</option>
+<option value="custom">自訂（用下方滑桿）</option>
+</select>
+<label>氯離子 [Cl⁻] (mol/L) <b id="vCl"></b></label>
+<input id="cl" type="range" min="-3" max="0.3" step="0.05" value="-1">
+<label>外加電位 E (V vs SCE) <b id="vE"></b></label>
+<input id="pot" type="range" min="-0.6" max="0.9" step="0.01" value="0.35">
+<label>鉻 Cr (wt%) <b id="vCr"></b></label>
+<input id="cr" type="range" min="10" max="26" step="0.5" value="17">
+<label>鉬 Mo (wt%) <b id="vMo"></b></label>
+<input id="mo" type="range" min="0" max="6" step="0.1" value="2.1">
+<label>氮 N (wt%) <b id="vN"></b></label>
+<input id="nit" type="range" min="0" max="0.3" step="0.01" value="0.03">
+<label>溫度 (°C) <b id="vT"></b></label>
+<input id="temp" type="range" min="5" max="80" step="1" value="25">
+<label>隨機種子 <b id="vSeed"></b></label>
+<input id="seed" type="range" min="1" max="999" step="1" value="42">
+<div>
+<button id="play">▶ 開始</button><button id="step" class="ghost">單步 +6 h</button><button id="reset" class="ghost">重置</button>
+</div>
+<p class="note">把電位拉到 <b>Epit</b> 以下：只出現短命的亞穩態蝕孔（metastable pits）；拉到 Epit 以上：穩定蝕孔成核並自催化加速。提高 [Cl⁻] 會降低 Epit；提高 Cr/Mo/N（PREN）會提高 Epit。</p>
+</section>
+<section class="card">
+<h2>金屬截面 — 蝕孔形貌（示意，非比例）</h2>
+<canvas id="cvPit" width="680" height="380"></canvas>
+<p class="note" id="regime"></p>
+<div class="stats" id="stats"></div>
+</section>
+</div>
+<div class="wrap two" style="padding:0">
+<section class="card">
+<h2>Evans 極化圖（Tafel）</h2>
+<canvas id="cvEvans" width="520" height="400"></canvas>
+<p class="note">陽極支（橘）與陰極支（藍，氧還原）的交點即腐蝕電位 E<sub>corr</sub> 與腐蝕電流 i<sub>corr</sub>（混合電位理論）。虛線為 Epit / Erep。</p>
+</section>
+<section class="card">
+<h2>動電位極化曲線（含回掃遲滯）</h2>
+<canvas id="cvPol" width="520" height="400"></canvas>
+<p class="note">鈍化區電流維持低值（i<sub>pass</sub>），超過 Epit 後陡升；回掃時電流沿較高路徑下降至再鈍化電位 Erep — 正遲滯環是點蝕的典型特徵。</p>
+</section>
+</div>
+<section class="card">
+<h2>模型說明</h2>
+<p class="note">
+<strong>PREN</strong> = %Cr + 3.3×%Mo + 16×%N（抗點蝕當量）。<strong>Epit</strong> 採經驗式：隨 log[Cl⁻] 線性下降、隨 PREN 上升、隨溫度下降（係數為教學校準值）。
+<strong>成核</strong>為 Poisson 隨機過程，速率隨 (E−Epit) 指數上升；E&lt;Epit 時多為亞穩態蝕孔，會自行再鈍化死亡。
+<strong>自催化</strong>：蝕孔內金屬離子水解使 pH 下降、Cl⁻ 遷入濃縮，孔越深化學環境越侵蝕性，生長速率隨深度加速（孔內化學見統計面板）。
+質量損失以法拉第定律 m = i·t·M/(nF) 估算。
+</p>
+</section>
+</main>
+<footer>
+<p>免責聲明：本網站為非營利教育用途，內容僅供學習與示範，不構成材料、腐蝕工程或安全評估建議。模型為簡化教學近似，數值不可用於工程設計。</p>
+</footer>
+<script>
+(function(){
+'use strict';
+var F=96485;
+function clamp(x,a,b){return Math.max(a,Math.min(b,x));}
+function createRng(seed){var s=(seed>>>0)||1;return function(){s=(s+0x6D2B79F5)>>>0;var t=s;t=Math.imul(t^(t>>>15),t|1);t^=t+Math.imul(t^(t>>>7),t|61);return((t^(t>>>14))>>>0)/4294967296;};}
+function pren(cr,mo,n){return cr+3.3*mo+16*(n||0);}
+/* 經驗式點蝕電位 (V vs SCE)：教學校準 */
+function pittingPotential(o){
+  o=o||{};var cl=Math.max(1e-6,o.chloride==null?0.1:o.chloride);
+  var P=pren(o.cr==null?17:o.cr,o.mo==null?2.1:o.mo,o.n==null?0.03:o.n);
+  var T=o.tempC==null?25:o.tempC;
+  return -0.55+0.028*P-0.14*Math.log10(cl/0.01)-0.004*(T-25);
+}
+function repassivationPotential(o){return pittingPotential(o)-0.22-0.03*Math.log10(Math.max(1e-6,(o&&o.chloride)||0.1)/0.01);}
+/* Tafel 支：電流密度 A/cm^2 */
+function anodicCurrent(E,o){o=o||{};var i0=o.i0a||1e-7,Ea=o.Ea==null?-0.45:o.Ea,ba=o.ba||0.09;return i0*Math.pow(10,(E-Ea)/ba);}
+function cathodicCurrent(E,o){o=o||{};var i0=o.i0c||1e-8,Ec=o.Ec==null?0.35:o.Ec,bc=o.bc||0.16;return i0*Math.pow(10,-(E-Ec)/bc);}
+function solveEcorr(o){
+  var lo=-1.2,hi=1.2;
+  for(var i=0;i<90;i++){var mid=(lo+hi)/2;
+    if(Math.log10(anodicCurrent(mid,o))<Math.log10(cathodicCurrent(mid,o)))lo=mid;else hi=mid;}
+  var E=(lo+hi)/2;return{Ecorr:E,icorr:anodicCurrent(E,o)};
+}
+function passiveCurrent(o){var P=pren((o&&o.cr)||17,(o&&o.mo)||2.1,(o&&o.n)||0.03);return 3e-6*Math.pow(10,-(P-20)/25);}
+function polarizationCurve(o){
+  o=o||{};var Ep=pittingPotential(o),Er=repassivationPotential(o),ip=passiveCurrent(o);
+  var ec=solveEcorr(o),pts=[],E,i,cur;
+  for(i=0;i<=120;i++){E=-0.7+1.7*i/120;
+    if(E<ec.Ecorr)cur=cathodicCurrent(E,o);
+    else if(E<Ep)cur=Math.max(ip,anodicCurrent(E,o)*0+ip*(1+0.4*Math.max(0,E-ec.Ecorr)));
+    else cur=ip*Math.pow(10,(E-Ep)/0.045);
+    pts.push({E:E,i:cur,logI:Math.log10(Math.max(1e-12,cur)),scan:'forward',
+      region:E<ec.Ecorr?'cathodic':(E<Ep?'passive':'pitting')});}
+  for(i=120;i>=0;i--){E=-0.7+1.7*i/120;
+    if(E>Er)cur=ip*Math.pow(10,Math.max(0,(E-Ep)/0.045))*Math.pow(10,(Ep-Er)/0.045*0.55);
+    else cur=ip;
+    if(E<ec.Ecorr)cur=cathodicCurrent(E,o);
+    pts.push({E:E,i:cur,logI:Math.log10(Math.max(1e-12,cur)),scan:'reverse',
+      region:E>Er?'pitting':'passive'});}
+  return{points:pts,Epit:Ep,Erep:Er,Ecorr:ec.Ecorr,icorr:ec.icorr,ipass:ip};
+}
+/* 成核速率：每 cm^2 每小時期望事件數（教學校準） */
+function nucleationRate(E,o){
+  var Ep=pittingPotential(o),cl=Math.max(1e-6,(o&&o.chloride)||0.1);
+  var base=0.02*Math.pow(cl/0.1,0.5);
+  if(E<Ep)return base*Math.exp((E-Ep)/0.06);          /* 亞穩態成核 */
+  return base*Math.exp((E-Ep)/0.045)+0.5;             /* 穩定成核陡升 */
+}
+/* 孔內化學：深度 um -> Cl 濃縮與 pH 下降（自催化） */
+function pitChemistry(depthUm,bulkCl){
+  var enrich=1+depthUm/18;
+  var cl=Math.min(6,(bulkCl||0.1)*enrich);
+  var ph=clamp(6.5-2.6*Math.log10(1+depthUm/12),0.4,7);
+  return{chloride:cl,ph:ph,enrichment:enrich,aggressiveness:enrich*(7-ph)};
+}
+function faradayMassMg(currentA,seconds,M,n){
+  return currentA*seconds*(M||55.85)/((n||2)*F)*1000;
+}
+function poisson(rng,lambda){
+  if(lambda<=0)return 0;
+  if(lambda>40){ /* 常態近似 */
+    var u1=Math.max(1e-12,rng()),u2=rng();
+    var g=Math.sqrt(-2*Math.log(u1))*Math.cos(2*Math.PI*u2);
+    return Math.max(0,Math.round(lambda+g*Math.sqrt(lambda)));}
+  var L=Math.exp(-lambda),k=0,p=1;
+  do{k++;p*=rng();}while(p>L);
+  return k-1;
+}
+function simulate(o){
+  o=o||{};
+  var rng=createRng(o.seed==null?42:o.seed);
+  var E=o.potential==null?0.35:o.potential;
+  var steps=o.steps==null?120:o.steps, dt=o.dtHours==null?6:o.dtHours;
+  var area=o.areaCm2==null?10:o.areaCm2;
+  var Ep=pittingPotential(o),Er=repassivationPotential(o),ec=solveEcorr(o);
+  var rate=nucleationRate(E,o);
+  var pits=[],history=[],metastable=0,stableBorn=0,charge=0;
+  var ip=passiveCurrent(o);
+  for(var s=0;s<steps;s++){
+    var born=poisson(rng,rate*area*dt*0.004);
+    for(var b=0;b<born;b++){
+      var stable=E>Ep?rng()<0.75:(E>Er&&rng()<0.06);
+      pits.push({x:rng(),depth:1+rng()*3,radius:2+rng()*3,age:0,stable:stable,alive:true});
+      if(stable)stableBorn++;else metastable++;
+    }
+    var pitCurrent=0;
+    pits.forEach(function(p){
+      if(!p.alive)return;
+      p.age+=dt;
+      var chem=pitChemistry(p.depth,o.chloride);
+      if(p.stable&&E>Er){
+        /* 自催化：速率隨深度（孔內化學）與過電位加速 */
+        var growth=0.20*Math.exp((E-Ep)/0.30)*(1+Math.min(p.depth,240)/90)*Math.min(1.6,chem.aggressiveness/8+0.55);
+        p.depth=Math.min(3000,p.depth+growth*dt*(0.75+0.5*rng())); /* 3mm 板厚上限 */
+        p.radius+=growth*dt*0.45*(0.75+0.5*rng());
+        pitCurrent+=2e-5*p.radius*p.radius/100; /* A，示意孔電流 */
+      }else{
+        p.depth+=0.12*dt*rng();
+        if(rng()<0.16||p.depth>14){p.alive=false;} /* 再鈍化死亡 */
+      }
+    });
+    charge+=(ip*area+pitCurrent)*dt*3600;
+    var alive=pits.filter(function(p){return p.alive;});
+    history.push({t:(s+1)*dt,alive:alive.length,
+      maxDepth:pits.reduce(function(m,p){return Math.max(m,p.depth);},0),
+      stable:alive.filter(function(p){return p.stable;}).length});
+  }
+  var maxDepth=pits.reduce(function(m,p){return Math.max(m,p.depth);},0);
+  return{pits:pits,history:history,Epit:Ep,Erep:Er,Ecorr:ec.Ecorr,icorr:ec.icorr,
+    pren:pren(o.cr==null?17:o.cr,o.mo==null?2.1:o.mo,o.n==null?0.03:o.n),
+    nucleationRate:rate,metastableCount:metastable,stableCount:stableBorn,
+    aliveCount:pits.filter(function(p){return p.alive;}).length,
+    maxDepth:maxDepth,massLossMg:faradayMassMg(charge/1,1)*1, /* charge 已是 A·s，見下修正 */
+    chargeC:charge,totalHours:steps*dt};
+}
+/* 修正質量：faradayMassMg(current,seconds)，charge 為 A·s 故 current=charge,seconds=1 正確 */
+window.__app={createRng:createRng,pren:pren,pittingPotential:pittingPotential,
+  repassivationPotential:repassivationPotential,anodicCurrent:anodicCurrent,
+  cathodicCurrent:cathodicCurrent,solveEcorr:solveEcorr,passiveCurrent:passiveCurrent,
+  polarizationCurve:polarizationCurve,nucleationRate:nucleationRate,
+  pitChemistry:pitChemistry,faradayMassMg:faradayMassMg,poisson:poisson,simulate:simulate};
+
+/* ---------- UI ---------- */
+var $=function(id){return document.getElementById(id);};
+var ALLOYS={'304':[18,0,0.05],'316':[17,2.1,0.03],'2205':[22,3.1,0.17],'904':[20,4.3,0.02]};
+var sim=null,elapsedSteps=0,playing=false,timer=null;
+function params(){
+  return{chloride:Math.pow(10,parseFloat($('cl').value)),potential:parseFloat($('pot').value),
+    cr:parseFloat($('cr').value),mo:parseFloat($('mo').value),n:parseFloat($('nit').value),
+    tempC:parseFloat($('temp').value),seed:parseInt($('seed').value,10)};
+}
+function fmt(x,d){return Number(x).toFixed(d==null?2:d);}
+function run(steps){
+  var p=params();elapsedSteps=steps;
+  sim=simulate(Object.assign({},p,{steps:steps,dtHours:6}));
+  drawAll(p);
+}
+function drawAll(p){
+  $('vCl').textContent=fmt(p.chloride,3);$('vE').textContent=fmt(p.potential)+' V';
+  $('vCr').textContent=fmt(p.cr,1);$('vMo').textContent=fmt(p.mo,1);$('vN').textContent=fmt(p.n);
+  $('vT').textContent=p.tempC;$('vSeed').textContent=p.seed;
+  var regime=p.potential>sim.Epit?'🔴 E > Epit：鈍化膜破裂，穩定點蝕生長中'
+    :(p.potential>sim.Erep?'🟠 Erep < E < Epit：亞穩態蝕孔為主，已存在的穩定孔可繼續生長'
+    :'🟢 E < Erep：鈍化區，蝕孔傾向再鈍化');
+  $('regime').innerHTML='<span class="pill">'+regime+'</span>';
+  var chem=pitChemistry(sim.maxDepth,p.chloride);
+  var cards=[['PREN',fmt(sim.pren,1)],['Epit (V)',fmt(sim.Epit,3)],['Erep (V)',fmt(sim.Erep,3)],
+    ['Ecorr (V)',fmt(sim.Ecorr,3)],['成核率 /cm²·h',sim.nucleationRate.toExponential(2)],
+    ['時間 (h)',sim.totalHours],['穩定孔',sim.stableCount],['亞穩態孔',sim.metastableCount],
+    ['存活孔',sim.aliveCount],['最大深度 (µm)',fmt(sim.maxDepth,0)],
+    ['最深孔內 pH',fmt(chem.ph,1)],['孔內 [Cl⁻] (M)',fmt(chem.chloride,2)],
+    ['質量損失 (mg)',fmt(sim.massLossMg,3)]];
+  $('stats').innerHTML=cards.map(function(c){return '<div class="stat"><small>'+c[0]+'</small><b>'+c[1]+'</b></div>';}).join('');
+  drawPits();drawEvans(p);drawPol(p);
+}
+function ctxOf(id){var cv=$(id);if(!cv||!cv.getContext)return null;return cv.getContext('2d');}
+function drawPits(){
+  var ctx=ctxOf('cvPit');if(!ctx)return;var W=680,H=380;
+  ctx.clearRect(0,0,W,H);
+  var grad=ctx.createLinearGradient(0,0,0,H);grad.addColorStop(0,'#12303f');grad.addColorStop(0.42,'#1d4e63');
+  ctx.fillStyle=grad;ctx.fillRect(0,0,W,H*0.42);
+  ctx.fillStyle='#8a97a5';ctx.fillRect(0,H*0.42,W,H*0.58);
+  ctx.fillStyle='#aebac4';ctx.fillRect(0,H*0.42,W,5);
+  ctx.fillStyle='#cfe8f5';ctx.font='13px system-ui';
+  ctx.fillText('電解液（Cl⁻）',12,24);ctx.fillText('不鏽鋼',12,H-14);
+  var scaleY=(H*0.52)/Math.max(120,sim.maxDepth*1.15);
+  sim.pits.forEach(function(p){
+    var x=20+p.x*(W-40),d=Math.min(H*0.55,p.depth*scaleY),r=Math.max(2.5,p.radius*scaleY*0.8);
+    ctx.beginPath();
+    ctx.moveTo(x-r,H*0.42);ctx.quadraticCurveTo(x-r*0.7,H*0.42+d,x,H*0.42+d);
+    ctx.quadraticCurveTo(x+r*0.7,H*0.42+d,x+r,H*0.42);ctx.closePath();
+    ctx.fillStyle=p.alive?(p.stable?'#5c1f12':'#7a4a1e'):'#5d6a74';ctx.fill();
+    ctx.strokeStyle=p.alive&&p.stable?'#eb5757':'#33495c';ctx.stroke();
+    if(p.alive&&p.stable){ctx.fillStyle='rgba(235,87,87,.75)';
+      ctx.beginPath();ctx.arc(x,H*0.42+d-3,2.2,0,7);ctx.fill();}
+  });
+  if(!sim.pits.length){ctx.fillStyle='#cfe8f5';ctx.fillText('尚無蝕孔 — 按「開始」或「單步」推進時間',W/2-130,H*0.3);}
+}
+function axes(ctx,W,H,x0,x1,y0,y1,xlab,ylab){
+  ctx.strokeStyle='#33495c';ctx.fillStyle='#9fb4c4';ctx.font='11px system-ui';
+  ctx.strokeRect(48,14,W-66,H-52);
+  for(var i=0;i<=4;i++){var x=48+(W-66)*i/4,y=14+(H-52)*i/4;
+    ctx.fillText(fmt(x0+(x1-x0)*i/4,1),x-8,H-24);
+    ctx.fillText(fmt(y1-(y1-y0)*i/4,1),8,y+4);}
+  ctx.fillText(xlab,W/2-40,H-6);ctx.save();ctx.translate(12,H/2);ctx.rotate(-Math.PI/2);
+  ctx.fillText(ylab,-30,0);ctx.restore();
+  return{px:function(x){return 48+(W-66)*(x-x0)/(x1-x0);},
+         py:function(y){return 14+(H-52)*(1-(y-y0)/(y1-y0));}};
+}
+function drawEvans(p){
+  var ctx=ctxOf('cvEvans');if(!ctx)return;var W=520,H=400;ctx.clearRect(0,0,W,H);
+  var a=axes(ctx,W,H,-9,-2,-0.8,1.0,'log₁₀|i| (A/cm²)','E (V vs SCE)');
+  function line(fn,color){ctx.strokeStyle=color;ctx.lineWidth=2;ctx.beginPath();
+    for(var i=0;i<=80;i++){var E=-0.8+1.8*i/80,x=Math.log10(Math.max(1e-12,fn(E)));
+      var X=a.px(clamp(x,-9,-2)),Y=a.py(E);i?ctx.lineTo(X,Y):ctx.moveTo(X,Y);}ctx.stroke();}
+  line(function(E){return anodicCurrent(E);},'#f2994a');
+  line(function(E){return cathodicCurrent(E);},'#56ccf2');
+  var ec=solveEcorr();
+  ctx.fillStyle='#fff';ctx.beginPath();
+  ctx.arc(a.px(Math.log10(ec.icorr)),a.py(ec.Ecorr),5,0,7);ctx.fill();
+  ctx.fillText('Ecorr='+fmt(ec.Ecorr,2)+'V',a.px(Math.log10(ec.icorr))+9,a.py(ec.Ecorr));
+  [['Epit',sim.Epit,'#eb5757'],['Erep',sim.Erep,'#6fcf97'],['E 外加',p.potential,'#eaf2f8']].forEach(function(m){
+    ctx.strokeStyle=m[2];ctx.setLineDash([5,4]);ctx.beginPath();
+    ctx.moveTo(48,a.py(m[1]));ctx.lineTo(W-18,a.py(m[1]));ctx.stroke();ctx.setLineDash([]);
+    ctx.fillStyle=m[2];ctx.fillText(m[0],W-64,a.py(m[1])-4);});
+}
+function drawPol(p){
+  var ctx=ctxOf('cvPol');if(!ctx)return;var W=520,H=400;ctx.clearRect(0,0,W,H);
+  var curve=polarizationCurve(p);
+  var a=axes(ctx,W,H,-8,-1,-0.7,1.0,'log₁₀|i| (A/cm²)','E (V vs SCE)');
+  ['forward','reverse'].forEach(function(scan){
+    ctx.strokeStyle=scan==='forward'?'#f2994a':'#bb6bd9';ctx.lineWidth=2;ctx.beginPath();
+    var first=true;
+    curve.points.forEach(function(pt){if(pt.scan!==scan)return;
+      var X=a.px(clamp(pt.logI,-8,-1)),Y=a.py(pt.E);
+      first?ctx.moveTo(X,Y):ctx.lineTo(X,Y);first=false;});
+    ctx.stroke();});
+  ctx.fillStyle='#f2994a';ctx.fillText('正掃',W-90,30);
+  ctx.fillStyle='#bb6bd9';ctx.fillText('回掃（遲滯）',W-90,48);
+  ctx.fillStyle='#eb5757';ctx.fillText('Epit='+fmt(curve.Epit,2),56,a.py(curve.Epit)-5);
+  ctx.strokeStyle='#eb5757';ctx.setLineDash([5,4]);ctx.beginPath();
+  ctx.moveTo(48,a.py(curve.Epit));ctx.lineTo(W-18,a.py(curve.Epit));ctx.stroke();ctx.setLineDash([]);
+}
+$('alloy').addEventListener('change',function(){
+  var v=ALLOYS[this.value];if(!v)return;
+  $('cr').value=v[0];$('mo').value=v[1];$('nit').value=v[2];run(elapsedSteps);
+});
+['cl','pot','cr','mo','nit','temp','seed'].forEach(function(id){
+  $(id).addEventListener('input',function(){if(id==='cr'||id==='mo'||id==='nit')$('alloy').value='custom';run(elapsedSteps);});
+});
+$('step').addEventListener('click',function(){run(Math.min(400,elapsedSteps+1));});
+$('reset').addEventListener('click',function(){stop();run(0);});
+function stop(){playing=false;$('play').textContent='▶ 開始';if(timer)clearInterval(timer);timer=null;}
+$('play').addEventListener('click',function(){
+  if(playing){stop();return;}
+  playing=true;$('play').textContent='⏸ 暫停';
+  timer=setInterval(function(){if(elapsedSteps>=400){stop();return;}run(elapsedSteps+1);},160);
+});
+run(40);
+})();
+</script>
+</body>
+</html>
